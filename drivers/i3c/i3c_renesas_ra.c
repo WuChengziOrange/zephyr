@@ -567,8 +567,8 @@ static int i3c_renesas_ra_configure(const struct device *dev, enum i3c_config_ty
 
 		/* Set this device as master role */
 		fsp_err = R_I3C_DeviceCfgSet(data->fsp_ctrl, data->fsp_master_cfg);
-		if (ret) {
-			LOG_ERR("Failed to init i3c controller, err=%d", ret);
+		if (fsp_err != FSP_SUCCESS) {
+			LOG_ERR("Failed to init i3c controller, err=%d", fsp_err);
 			ret = -EIO;
 			goto configure_exit;
 		}
@@ -1088,13 +1088,14 @@ static int i3c_renesas_ra_init(const struct device *dev)
 	ret = i3c_renesas_ra_address_slots_init(dev);
 	if (ret) {
 		LOG_ERR("Failed to set controller address, err=%d", ret);
-		return ret;
+		goto init_cleanup;
 	}
 
 	/* Configure bus */
-	if (i3c_configure(dev, I3C_CONFIG_CONTROLLER, &data->common.ctrl_config)) {
+	ret = i3c_configure(dev, I3C_CONFIG_CONTROLLER, &data->common.ctrl_config);
+	if (ret) {
 		LOG_ERR("Failed to configure bus");
-		return ret;
+		goto init_cleanup;
 	}
 
 	/* Check I3C is controller mode and target device exist in device tree */
@@ -1104,11 +1105,56 @@ static int i3c_renesas_ra_init(const struct device *dev)
 		ret = i3c_bus_init(dev, &config->common.dev_list);
 		if (ret) {
 			LOG_ERR("Apply i3c_bus_init() fail %d", ret);
-			return ret;
+			goto init_cleanup;
 		}
 	}
 #endif /* CONFIG_I3C_CONTROLLER */
 	return 0;
+
+#ifdef CONFIG_I3C_CONTROLLER
+init_cleanup:
+	if (data->fsp_ctrl->open == I3C_RENESAS_RA_BUS_OPEN) {
+		i3c_extended_cfg_t const *ext = data->fsp_cfg->p_extend;
+		fsp_err_t err;
+
+		R_BSP_IrqDisable(ext->eei_irq);
+		err = R_I3C_Close(data->fsp_ctrl);
+		if (err != FSP_SUCCESS) {
+			LOG_ERR("Failed to close I3C after initialization error: %d", err);
+		}
+	}
+	int clock_ret = clock_control_off(config->pclk_dev,
+					  (clock_control_subsys_t)&config->pclk_subsys);
+
+	if (clock_ret) {
+		LOG_ERR("Failed to stop I3C clock after initialization error: %d", clock_ret);
+	}
+	return ret;
+#endif
+}
+
+static int i3c_renesas_ra_deinit(const struct device *dev)
+{
+	const struct i3c_renesas_ra_config *config = dev->config;
+	struct i3c_renesas_ra_data *data = dev->data;
+	i3c_extended_cfg_t const *ext = data->fsp_cfg->p_extend;
+	fsp_err_t err;
+
+	k_mutex_lock(&data->bus_lock, K_FOREVER);
+	R_BSP_IrqDisable(ext->eei_irq);
+	err = R_I3C_Close(data->fsp_ctrl);
+	if (err == FSP_SUCCESS) {
+		memset(data->device_info, 0,
+		       sizeof(*data->device_info) * I3C_RENESAS_RA_DATBAS_NUM);
+	}
+	k_mutex_unlock(&data->bus_lock);
+	if (err != FSP_SUCCESS) {
+		LOG_ERR("Failed to close I3C: %d", err);
+		return -EIO;
+	}
+
+	return clock_control_off(config->pclk_dev,
+				 (clock_control_subsys_t)&config->pclk_subsys);
 }
 
 /* i3c device API */
@@ -1217,7 +1263,8 @@ static DEVICE_API(i3c, i3c_renesas_ra_api) = {
 		.bus_enable_irq = &i3c##index##_renesas_ra_enable_irq,                             \
 	};                                                                                         \
                                                                                                    \
-	DEVICE_DT_INST_DEFINE(index, &i3c_renesas_ra_init, NULL, &i3c##index##_renesas_ra_data,    \
+	DEVICE_DT_INST_DEINIT_DEFINE(index, &i3c_renesas_ra_init, &i3c_renesas_ra_deinit, NULL,    \
+			      &i3c##index##_renesas_ra_data,                                     \
 			      &i3c##index##_renesas_ra_config, POST_KERNEL,                        \
 			      CONFIG_I3C_CONTROLLER_INIT_PRIORITY, &i3c_renesas_ra_api)
 
