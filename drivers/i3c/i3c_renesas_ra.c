@@ -34,7 +34,7 @@ LOG_MODULE_REGISTER(i3c_ra, CONFIG_I3C_LOG_LEVEL);
 #define I3C_RENESAS_RA_OD_FALLING_NS    (0U)         /* Open Drain Logic Falling Time (ns) */
 #define I3C_RENESAS_RA_PP_RISING_NS     (0U)         /* Open Drain Logic Rising Time (ns) */
 #define I3C_RENESAS_RA_PP_FALLING_NS    (0U)         /* Open Drain Logic Falling Time (ns) */
-#define I3C_RENESAS_RA_OD_HIGH_NS       (167U)       /* Open Drain Logic High Time (ns) */
+#define I3C_RENESAS_RA_OD_HIGH_NS       (50U)       /* Open Drain Logic High Time (ns) */
 #define I3C_RENESAS_RA_PP_HIGH_NS       (50U)        /* Push Pull Logic High Time (ns) */
 #define I3C_RENESAS_RA_EBRHP_MAX        (R_I3C0_EXTBR_EBRHP_Msk >> R_I3C0_EXTBR_EBRHP_Pos)
 #define I3C_RENESAS_RA_EBRLP_MAX        (R_I3C0_EXTBR_EBRLP_Msk >> R_I3C0_EXTBR_EBRLP_Pos)
@@ -467,9 +467,9 @@ static int i3c_renesas_ra_bitrate_setup(const struct device *dev)
 		goto bitrate_exit;
 	}
 
-	LOG_DBG("actual I2C speed: %d Mbps", std_opendrain.bitrate);
-	LOG_DBG("actual I3C speed: OD %d Mbps, PP %d Mbps", std_opendrain.bitrate,
-		std_pushpull.bitrate);
+	LOG_DBG("actual I2C speed: %d Kbps", std_opendrain.bitrate/1000);
+	LOG_DBG("actual I3C speed: OD %d Kbps, PP %d Kbps", std_opendrain.bitrate/1000,
+		std_pushpull.bitrate/1000);
 
 	bitrate_setting->stdbr = ((std_opendrain.high << R_I3C0_STDBR_SBRHO_Pos) |
 				  (std_opendrain.low << R_I3C0_STDBR_SBRLO_Pos)) |
