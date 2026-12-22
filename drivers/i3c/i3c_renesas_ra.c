@@ -90,6 +90,9 @@ struct i3c_renesas_ra_data {
 	bool bus_configured;     /* true if bus had been configured */
 	bool skip_address_phase; /* true to skip address phase handle */
 	uint8_t address_phase_count;
+	/* Descriptor allocated in the DAA address-phase ISR callback. Attaching
+	 * it takes bus_lock and must be deferred to thread context (do_daa). */
+	struct i3c_device_desc *pending_attach_desc;
 };
 
 struct i3c_renesas_ra_config {
@@ -234,11 +237,12 @@ static void i3c_renesas_ra_handle_address_phase(const struct device *dev,
 		target->bcr = daa_rx->bcr;
 		target->dcr = daa_rx->dcr;
 
-		int aret = i3c_attach_i3c_device(target);
-
-		if (aret != 0 && aret != -EALREADY) {
-			LOG_ERR("Failed to attach target");
-		}
+		/* i3c_attach_i3c_device() takes bus_lock (via the driver's
+		 * attach callback) and is not ISR-safe. This handler runs from
+		 * the FSP callback in interrupt context while do_daa() already
+		 * holds bus_lock, so a direct attach deadlocks and panics.
+		 * Defer the attach until do_daa() runs in thread context. */
+		data->pending_attach_desc = target;
 	}
 
 	/* Request index for this target */
@@ -807,6 +811,21 @@ static int i3c_renesas_ra_do_daa(const struct device *dev)
 
 daa_exit:
 	k_mutex_unlock(&data->bus_lock);
+
+	/* Attach dynamically discovered targets in thread context. The address
+	 * phase callback runs in ISR context and cannot take bus_lock, so it
+	 * only records the descriptor here. i3c_attach_i3c_device() takes
+	 * bus_lock again, hence it must run after the unlock above. */
+	if (data->pending_attach_desc != NULL) {
+		struct i3c_device_desc *target = data->pending_attach_desc;
+
+		data->pending_attach_desc = NULL;
+		int aret = i3c_attach_i3c_device(target);
+
+		if (aret != 0 && aret != -EALREADY) {
+			LOG_ERR("Failed to attach target: %d", aret);
+		}
+	}
 
 	LOG_DBG("DAA %s", ret ? "failed" : "complete");
 	return ret;
